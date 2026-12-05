@@ -1,7 +1,7 @@
 """Construieste kaggle_notebook.ipynb din solution.py (ruleaza dupa orice schimbare in solution.py)."""
 import json
 
-src = open("solution.py", encoding="utf-8").read()
+src = open("solution_Robert.py", encoding="utf-8").read()
 
 
 def code(s):
