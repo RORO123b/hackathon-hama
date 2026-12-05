@@ -221,3 +221,7 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Colab upload bundle and local outputs
+colab_upload.zip
+outputs/

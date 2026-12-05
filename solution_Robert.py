@@ -47,6 +47,10 @@ CONFIGS = {
     # varianta usoara, utila pe CPU / pentru teste rapide
     "tinycnn_28": dict(arch="smallcnn", width=24, size=28, lr=3e-3, wd=5e-2, epochs=30, bs=128),
     "resnet18_64": dict(arch="resnet18", size=64, lr=5e-4, wd=1e-2, epochs=25, bs=128),
+    # rezolutie mai mare: mai lente (~2-3x), dar de obicei mai precise
+    "convnext_tiny_160": dict(arch="convnext_tiny", size=160, lr=2e-4, wd=5e-2, epochs=25, bs=96),
+    "convnext_small_128": dict(arch="convnext_small", size=128, lr=1.5e-4, wd=5e-2, epochs=25, bs=96),
+    "effnet_b2_160": dict(arch="efficientnet_b2", size=160, lr=1e-3, wd=1e-2, epochs=30, bs=96),
 }
 DEFAULT_MODELS = ["resnet50_96", "convnext_tiny_96", "effnet_b0_96", "smallcnn_28"]
 
@@ -198,11 +202,14 @@ def predict(model, X, size, dev, mean, std, tta=True, bs=512):
 
 
 # ----------------------------------------------------------------------------- antrenare
-def train_fold(cfg, X, y, tr_idx, va_idx, Xte, dev, seed, pretrained, epochs, mean, std):
+def train_fold(cfg, X, y, tr_idx, va_idx, Xte, dev, seed, pretrained, epochs, mean, std,
+               pseudo=None):
     set_seed(seed)
     model = make_model(cfg["arch"], pretrained, cfg.get("width", 64)).to(dev)
     bs, size = cfg["bs"], cfg["size"]
     Xtr, ytr = X[tr_idx], y[tr_idx]
+    if pseudo is not None:  # imagini de test sigure, cu eticheta prezisa de ansamblu
+        Xtr, ytr = torch.cat([Xtr, pseudo[0]]), torch.cat([ytr, pseudo[1]])
     Xva, yva = X[va_idx], y[va_idx]
     n = len(Xtr)
     bs = min(bs, n)
@@ -241,12 +248,27 @@ def train_fold(cfg, X, y, tr_idx, va_idx, Xte, dev, seed, pretrained, epochs, me
 
 
 def run_model(name, X, y_np, y, Xte, args, dev, mean, std):
+    cfg = CONFIGS[name]
+    if args.seed != 42:  # alt seed = alt model in ansamblu, cu fisiere separate
+        name = f"{name}_s{args.seed}"
+    pseudo = None
+    if args.pseudo:
+        # pseudo-etichete: media tuturor test_*.npy existente; pastram doar predictiile sigure
+        files = sorted(f for f in os.listdir(args.out) if f.startswith("test_") and f.endswith(".npy"))
+        if not files:
+            raise RuntimeError("--pseudo are nevoie de test_*.npy in --out")
+        p = np.mean([np.load(os.path.join(args.out, f)) for f in files], axis=0)
+        keep = p.max(1) >= args.pseudo_thr
+        print(f"[{name}] pseudo-etichete din {len(files)} modele: {keep.sum()}/{len(p)} imagini de test "
+              f"(prag {args.pseudo_thr})")
+        pseudo = (Xte[torch.as_tensor(np.where(keep)[0], device=dev)],
+                  torch.as_tensor(p.argmax(1)[keep], device=dev))
+        name = f"{name}_pl"
     oof_path = os.path.join(args.out, f"oof_{name}.npy")
     te_path = os.path.join(args.out, f"test_{name}.npy")
     if os.path.exists(oof_path) and os.path.exists(te_path) and not args.force:
         print(f"[{name}] gasit pe disc, sar peste antrenare")
         return
-    cfg = CONFIGS[name]
     epochs = args.epochs or cfg["epochs"]
     skf = StratifiedKFold(n_splits=args.folds, shuffle=True, random_state=args.seed)
     oof = np.zeros((len(X), NUM_CLASSES), dtype=np.float32)
@@ -263,7 +285,7 @@ def run_model(name, X, y_np, y, Xte, args, dev, mean, std):
             tr_t = torch.as_tensor(tr_idx, device=dev)
             va_t = torch.as_tensor(va_idx, device=dev)
             p_va, p_te = train_fold(cfg, X, y, tr_t, va_t, Xte, dev, args.seed + f,
-                                    bool(args.pretrained), epochs, mean, std)
+                                    bool(args.pretrained), epochs, mean, std, pseudo)
             np.savez(ck, p_va=p_va, p_te=p_te)
         oof[va_idx] = p_va
         test += p_te / args.folds
@@ -340,6 +362,9 @@ def main():
     ap.add_argument("--force", action="store_true", help="reantreneaza chiar daca exista fisiere")
     ap.add_argument("--ensemble-only", action="store_true")
     ap.add_argument("--limit", type=int, default=0, help="doar primele N imagini (test rapid)")
+    ap.add_argument("--pseudo", action="store_true",
+                    help="adauga la train imaginile de test sigure, etichetate de ansamblul existent")
+    ap.add_argument("--pseudo-thr", type=float, default=0.85)
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
 
