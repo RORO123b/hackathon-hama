@@ -310,6 +310,10 @@ def ensemble(args, y_np, test_ids, data_dir):
     save(os.path.join(args.out, "submission_stack.csv"), test_stack)
     best = test_stack if acc_stack > acc_mean + 1e-9 else test_mean
     save(os.path.join(args.out, "submission.csv"), best)
+    for n in names:  # cate un fisier pentru fiecare model, ca sa le poti compara pe Kaggle
+        save(os.path.join(args.out, f"submission_{n}.csv"), tests[n])
+        if not args.limit:
+            check_submission(os.path.join(args.out, f"submission_{n}.csv"), test_ids, data_dir)
     if not args.limit:
         for f in ("submission.csv", "submission_mean.csv", "submission_stack.csv"):
             check_submission(os.path.join(args.out, f), test_ids, data_dir)
